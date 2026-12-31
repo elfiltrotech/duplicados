@@ -1,0 +1,20 @@
+namespace duplicados
+
+test "formato de tamaños" {
+    assert tamano(0) == "0 B"
+    assert tamano(1536) == "1,5 KB"
+    assert tamano(1073741824) == "1,0 GB"
+    assert ancho_gb(1073741824) == "1,000 GB (1024,0 MB)"
+    assert ancho_gb(0) == "0,000 GB (0,0 MB)"
+}
+
+test "nombres con saltos de línea se muestran sin controlar la terminal" {
+    assert limpiar("foto\nviaje.jpg") == "foto?viaje.jpg"
+    assert limpiar("Canción.mp3") == "Canción.mp3"
+}
+
+test "BLAKE3 y SHA-256 del contenido abc usan valores conocidos" {
+    let datos: Vec<u8> = [97, 98, 99]
+    assert std.enc.hex_32(std.hash.blake3(datos)) == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+    assert std.enc.hex_32(std.crypto.sha256(datos)) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}

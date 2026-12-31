@@ -1,0 +1,12 @@
+Carpeta de prueba adicional creada a propósito en un directorio temporal.
+OK: límites de bloque, Unicode y archivo ilegible; opciones=[]
+OK: límites de bloque, Unicode y archivo ilegible; opciones=['--sha256']
+OK: límites de bloque, Unicode y archivo ilegible; opciones=['--verificar']
+OK: avisa del archivo ilegible
+OK: la carpeta queda igual: contenido, permisos, inodos y fechas
+OK: carpeta inexistente devuelve código 1
+OK: un archivo como argumento devuelve código 1
+OK: no existe una opción --borrar: devuelve código 2
+OK: carpeta vacía informa cero duplicados
+OK: /tmp/duplicados-prueba queda sin cambios
+Todas las pruebas adicionales pasaron.

@@ -1,0 +1,5 @@
+Package {
+    name: "duplicados"
+    version: "0.1.0"
+    entry: "duplicados.main"
+}

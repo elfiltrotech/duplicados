@@ -1,0 +1,7 @@
+COINCIDE: /tmp/duplicados-prueba | fdupes 4 grupos | Blood 4 | 29360142 bytes recuperables
+COINCIDE: /home/box/.rustup | fdupes 1 grupos | Blood 1 | 1115064 bytes recuperables
+COINCIDE: /usr/share/doc | fdupes 120 grupos | Blood 120 | 9126595 bytes recuperables
+COINCIDE: /home/box/.cache | fdupes 556 grupos | Blood 556 | 442618 bytes recuperables
+COINCIDE: /opt | fdupes 38 grupos | Blood 38 | 56021336 bytes recuperables
+COINCIDE (enlaces duros con otra ruta): /usr | fdupes 2317 grupos | Blood 2317 | 246765071 bytes recuperables
+Comparadas las tres variantes: BLAKE3, SHA-256 y BLAKE3 con --verificar.

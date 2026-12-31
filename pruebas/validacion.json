@@ -1,0 +1,110 @@
+[
+  {
+    "carpeta": "/tmp/duplicados-prueba",
+    "grupos_fdupes": 4,
+    "grupos_blood": 4,
+    "copias_sobrantes": 5,
+    "bytes_recuperables": 29360142,
+    "coinciden": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "mismas_rutas": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "contenido_identico": true
+  },
+  {
+    "carpeta": "/home/box/.rustup",
+    "grupos_fdupes": 1,
+    "grupos_blood": 1,
+    "copias_sobrantes": 3,
+    "bytes_recuperables": 1115064,
+    "coinciden": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "mismas_rutas": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "contenido_identico": true
+  },
+  {
+    "carpeta": "/usr/share/doc",
+    "grupos_fdupes": 120,
+    "grupos_blood": 120,
+    "copias_sobrantes": 256,
+    "bytes_recuperables": 9126595,
+    "coinciden": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "mismas_rutas": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "contenido_identico": true
+  },
+  {
+    "carpeta": "/home/box/.cache",
+    "grupos_fdupes": 556,
+    "grupos_blood": 556,
+    "copias_sobrantes": 3052,
+    "bytes_recuperables": 442618,
+    "coinciden": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "mismas_rutas": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "contenido_identico": true
+  },
+  {
+    "carpeta": "/opt",
+    "grupos_fdupes": 38,
+    "grupos_blood": 38,
+    "copias_sobrantes": 549,
+    "bytes_recuperables": 56021336,
+    "coinciden": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "mismas_rutas": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "contenido_identico": true
+  },
+  {
+    "carpeta": "/usr",
+    "grupos_fdupes": 2317,
+    "grupos_blood": 2317,
+    "copias_sobrantes": 3712,
+    "bytes_recuperables": 246765071,
+    "coinciden": {
+      "blake3": true,
+      "sha256": true,
+      "blake3_verificado": true
+    },
+    "mismas_rutas": {
+      "blake3": false,
+      "sha256": false,
+      "blake3_verificado": false
+    },
+    "contenido_identico": true
+  }
+]

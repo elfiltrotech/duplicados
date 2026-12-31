@@ -1,0 +1,600 @@
+// =============================================================================
+// duplicados — programa principal
+//
+// Este archivo contiene toda la lógica del programa. Está escrito en Blood,
+// un lenguaje de programación todavía en pre-alpha.
+//
+// Qué hace, en pocas palabras:
+//   1. Recorre una carpeta y anota cada archivo (ruta, tamaño, identidad en disco).
+//   2. Agrupa los archivos que tienen el mismo tamaño.
+//   3. De los grupos grandes, compara primero solo los primeros 4 KB.
+//   4. Calcula el hash completo (BLAKE3, o SHA-256 si se pide) de los que siguen coincidiendo.
+//   5. Con --verificar, confirma además byte a byte.
+//   6. Muestra cuánto espacio se podría recuperar si se conservara una copia de cada grupo.
+//
+// Qué NO hace:
+//   Nunca borra, mueve ni modifica archivos. Solo los abre en modo lectura.
+//   No existe ninguna opción para borrar.
+//
+// Cómo leer este archivo si no programas:
+//   Las líneas que empiezan por // son comentarios: el ordenador las ignora.
+//   Sirven para explicar el código a las personas.
+//   El resto son instrucciones que Blood traduce a un programa ejecutable.
+// =============================================================================
+
+namespace duplicados
+
+// Un archivo encontrado en el disco. Guardamos lo justo para compararlo después
+// sin volver a preguntar al sistema por datos que ya conocemos.
+struct Archivo {
+    ruta: str,        // ruta completa, por ejemplo /home/ana/Fotos/playa.jpg
+    nombre: str,      // ruta relativa a la carpeta analizada, más fácil de leer
+    bytes: u64,       // tamaño en bytes
+    dev: u64,         // identificador del disco o partición
+    inode: u64,       // número de inodo: la identidad real del archivo en ese disco
+    inode_hi: u64,    // parte alta del inodo, cuando el sistema la usa
+    modificado: i64,  // fecha de modificación en nanosegundos
+}
+
+// Un grupo de archivos con el mismo contenido.
+struct Grupo {
+    indices: Vec<u64>,  // posiciones de esos archivos en la lista general
+    bytes: u64,         // tamaño de cada copia
+    recuperable: u64,   // tamaño × (número de copias − 1): lo que sobra si se guarda una
+}
+
+// Lo que el usuario pidió en la línea de órdenes.
+struct Opciones {
+    ruta: str,       // carpeta a analizar; por defecto, la carpeta actual (".")
+    top: u64,        // cuántos grupos mostrar si no se pide --todo
+    todo: bool,      // mostrar todos los grupos y todas las rutas
+    sha: bool,       // usar SHA-256 en vez de BLAKE3
+    plano: bool,     // salida sencilla, pensada para comparar con fdupes
+    verificar: bool, // confirmar cada grupo byte a byte
+    color: bool,     // usar colores en la terminal
+    ayuda: bool,     // mostrar la ayuda y salir
+}
+
+// 128 KB: tamaño de cada trozo que se lee del disco. Así un vídeo grande
+// no se carga entero en memoria.
+const BLOQUE: u64 = 131072
+// 4 KB: primeros bytes que se comparan antes de leer el archivo completo.
+const PREFIJO: u64 = 4096
+// Ancho máximo de una ruta en la salida resumida.
+const ANCHO_NOMBRE: u64 = 92
+// En la salida resumida se muestran como máximo 4 rutas por grupo.
+const MAX_RUTAS: u64 = 4
+
+// Texto de ayuda. Es el mismo que imprime --ayuda.
+fn ayuda() -> str {
+    """
+duplicados: busca archivos repetidos y calcula cuánto espacio podrías recuperar
+Solo informa: nunca borra ni modifica archivos.
+
+Uso: duplicados [opciones] [carpeta]
+
+  -n, --top N     cuántos grupos mostrar (por defecto 5)
+      --todo      muestra todos los grupos y todas las rutas completas
+      --sha256    usa SHA-256 en vez de BLAKE3
+      --verificar confirma byte a byte cada grupo de duplicados
+      --plano     salida para comparar: grupos separados por una línea en blanco
+      --color     usa colores aunque la salida no sea una terminal
+      --sin-color nunca usa colores
+  -h, --ayuda     muestra esta ayuda
+"""
+}
+
+// Lee las opciones escritas después del nombre del programa.
+// Si algo no se entiende (opción desconocida, dos carpetas, -n sin número),
+// se detiene con un error de uso.
+fn leer_opciones() -> Opciones needs { std.sys.Env, std.sys.Stdio } fails { std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    // Valores por defecto: carpeta actual, 5 grupos, BLAKE3, colores si hay terminal.
+    let o = Opciones { ruta: ".", top: 5, todo: false, sha: false, plano: false, verificar: false, color: std.sys.Stdio.is_tty(1), ayuda: false }
+    let tiene_ruta = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        match a {
+            "-h" | "--ayuda" | "--help" => { o.ayuda = true },
+            "--todo" => { o.todo = true },
+            "--sha256" => { o.sha = true },
+            "--plano" => { o.plano = true },
+            "--verificar" => { o.verificar = true },
+            "--color" => { o.color = true },
+            "--sin-color" => { o.color = false },
+            "-n" | "--top" => {
+                i += 1
+                if i >= args.len() { fail std.Malformed { at: i } }
+                o.top = std.num.parse_u64(args[i])?
+            },
+            _ => {
+                // Cualquier palabra que empiece por "-" y no esté en la lista es un error.
+                // Así, por ejemplo, --borrar se rechaza: esa opción no existe.
+                if a.starts_with("-") && a.len() > 1 { fail std.Malformed { at: i } }
+                // Solo se acepta una carpeta.
+                if tiene_ruta { fail std.Malformed { at: i } }
+                o.ruta = a.clone()
+                tiene_ruta = true
+            },
+        }
+        i += 1
+    }
+    // Pedir 0 grupos no tiene sentido: se muestra al menos 1.
+    if o.top == 0 { o.top = 1 }
+    move o
+}
+
+// Comprueba que el archivo sigue siendo el mismo que vimos al recorrerlo:
+// mismo tipo, mismo tamaño, mismo disco, mismo inodo y misma fecha.
+fn mismo_estado(a: Archivo, st: std.sys.Stat) -> bool {
+    st.kind == .File && st.len == a.bytes && st.dev == a.dev && st.inode == a.inode &&
+        st.inode_hi == a.inode_hi && st.modified.ns == a.modificado
+}
+
+// Si el archivo cambió mientras lo leíamos, se trata como un error de lectura
+// y ese archivo se omite. Así no se mezclan datos de dos versiones distintas.
+fn comprobar(a: Archivo, st: std.sys.Stat) -> () fails { std.sys.IoError } {
+    if !mismo_estado(a, st) {
+        fail std.sys.IoError { kind: .Invalid, path: a.ruta.clone() }
+    }
+}
+
+/// Lee el archivo por bloques de 128 KB (memoria constante, incluso con videos grandes).
+/// Solo abre archivos para lectura.
+/// `limite` indica cuántos bytes leer: 4 KB en el paso rápido, o el archivo entero.
+fn hash_archivo(a: Archivo, limite: u64, sha: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    // ReadNonBlockNoFollow: solo lectura, y no se siguen enlaces simbólicos.
+    let fd = std.sys.Fs.open(a.ruta, std.sys.OpenHow.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    comprobar(a, std.sys.Fs.stat_fd(fd)?)?
+    let b3 = std.hash.Blake3.new()
+    let s2 = std.crypto.Sha256.new()
+    let total = std.num.min(limite, a.bytes)
+    let buf = std.bytes.Bytes.with_capacity(std.num.min(BLOQUE, total))
+    let pos: u64 = 0
+    while pos < total {
+        buf.clear()
+        let pedir = std.num.min(BLOQUE, total - pos)
+        let n = std.sys.Fs.read_at(fd, pos, pedir, mut buf)?
+        if n == 0 {
+            fail std.sys.IoError { kind: .UnexpectedEof, path: a.ruta.clone() }
+        }
+        if sha {
+            s2.update(buf.view_of())
+        } else {
+            b3.update(buf.view_of())
+        }
+        pos += n
+    }
+    comprobar(a, std.sys.Fs.stat_fd(fd)?)?
+    if sha {
+        return std.enc.hex_32(s2.finish())
+    }
+    return std.enc.hex_32(b3.finish())
+}
+
+/// Compara dos archivos del mismo tamaño byte a byte, por bloques.
+/// Devuelve verdadero solo si todos los bytes coinciden.
+fn iguales(a: Archivo, b: Archivo) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fa = std.sys.Fs.open(a.ruta, std.sys.OpenHow.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fa)
+    let fb = std.sys.Fs.open(b.ruta, std.sys.OpenHow.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fb)
+    comprobar(a, std.sys.Fs.stat_fd(fa)?)?
+    comprobar(b, std.sys.Fs.stat_fd(fb)?)?
+    let ba = std.bytes.Bytes.with_capacity(std.num.min(BLOQUE, a.bytes))
+    let bb = std.bytes.Bytes.with_capacity(std.num.min(BLOQUE, a.bytes))
+    let pos: u64 = 0
+    while pos < a.bytes {
+        ba.clear()
+        bb.clear()
+        let pedir = std.num.min(BLOQUE, a.bytes - pos)
+        let na = std.sys.Fs.read_at(fa, pos, pedir, mut ba)?
+        let nb = std.sys.Fs.read_at(fb, pos, pedir, mut bb)?
+        if na == 0 || na != nb {
+            fail std.sys.IoError { kind: .UnexpectedEof, path: a.ruta.clone() }
+        }
+        if std.bytes.cmp(ba.view_of(), bb.view_of()) != .Equal { return false }
+        pos += na
+    }
+    comprobar(a, std.sys.Fs.stat_fd(fa)?)?
+    comprobar(b, std.sys.Fs.stat_fd(fb)?)?
+    true
+}
+
+/// Subdivide grupos según el hash de un prefijo o del archivo completo.
+/// Un archivo que no se puede leer se omite y se cuenta.
+/// `parcial` verdadero = solo los primeros 4 KB; falso = el archivo entero.
+priv fn subdividir(archivos: Vec<Archivo>, move grupos: Vec<Vec<u64>>, parcial: bool, sha: bool, mut omitidos: u64, mut calculados: u64) -> Vec<Vec<u64>> needs { std.sys.Fs } {
+    let salida: Vec<Vec<u64>> = []
+    let limite: u64 = if parcial { PREFIJO } else { std.u64.MAX }
+    for g in move grupos {
+        // Dentro de cada grupo de igual tamaño, se juntan los que tienen el mismo hash.
+        let mapa: Map<str, Vec<u64>> = Map.new()
+        for idx in g {
+            let h: str = hash_archivo(archivos[idx], limite, sha) catch {
+                std.sys.IoError { .. } => {
+                    omitidos += 1
+                    continue
+                }
+            }
+            calculados += 1
+            // La clave incluye el tamaño para no mezclar archivos de distinto tamaño
+            // aunque, por casualidad, el prefijo coincidiera.
+            let clave = "${archivos[idx].bytes}:$h"
+            mapa.push_entry(move clave, idx)
+        }
+        for par in move mapa.into_entries() {
+            // Un hash único no es un duplicado: se descarta.
+            if par.1.len() > 1 {
+                salida.push(move par.1)
+            }
+        }
+    }
+    move salida
+}
+
+// Convierte un número de bytes en un texto fácil de leer: "1,5 KB", "12,0 MB".
+// Usa unidades binarias: 1 KB = 1024 bytes, igual que espaciodisco.
+fn tamano(b: u64) -> str {
+    let unidades = ["B", "KB", "MB", "GB", "TB"]
+    if b < 1024 { return "$b B" }
+    let valor = b.to_f64()
+    let u: u64 = 0
+    while valor >= 1024.0 && u < 4 {
+        valor = valor / 1024.0
+        u += 1
+    }
+    let decimas = (valor * 10.0 + 0.5).to_u64()
+    "${decimas / 10},${decimas % 10} ${unidades[u]}"
+}
+
+// Cuenta caracteres, no bytes. Así "Canción" mide 7, aunque la ó ocupe más de un byte.
+fn ancho(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// Acorta `s` a `max` caracteres. Con `por_la_izquierda` (rutas de archivo), conserva
+/// la primera carpeta y el final de la ruta: ".rustup/…/lib/libLLVM.so".
+fn recortar(s: str, max: u64, por_la_izquierda: bool) -> str {
+    let total = ancho(s)
+    if total <= max { return s.clone() }
+    if por_la_izquierda {
+        let barra = s.find("/") ?? total
+        if barra + 2 < max {
+            let prefijo = s[0..barra + 1].clone()
+            let resto_max = max - barra - 2
+            let cola = recortar_inicio(s[barra + 1..s.len()].clone(), resto_max)
+            let cola = if cola.starts_with("/") { cola[1..cola.len()].clone() } else { cola }
+            return "$prefijo…/$cola"
+        }
+        return "…${recortar_inicio(s, max - 1)}"
+    }
+    let r = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n + 1 >= max { break }
+        r.push(std.text.from_scalar(c))
+        n += 1
+    }
+    r.push("…")
+    move r
+}
+
+/// Devuelve los últimos `max` caracteres de `s`.
+fn recortar_inicio(s: str, max: u64) -> str {
+    let total = ancho(s)
+    if total <= max { return s.clone() }
+    let saltar = total - max
+    let r = ""
+    let i: u64 = 0
+    for c in s.chars() {
+        if i >= saltar { r.push(std.text.from_scalar(c)) }
+        i += 1
+    }
+    move r
+}
+
+
+// GB con 3 decimales y MB con 1; unidades binarias como espaciodisco.
+// Ejemplo: 1 GB exacto se muestra como "1,000 GB (1024,0 MB)".
+fn ancho_gb(b: u64) -> str {
+    // GB con 3 decimales y MB con 1; unidades binarias como espaciodisco.
+    let gb = (b.to_f64() * 1000.0 / 1073741824.0 + 0.5).to_u64()
+    let resto = gb % 1000
+    let ceros = if resto < 10 { "00" } else { if resto < 100 { "0" } else { "" } }
+    let mb = (b.to_f64() * 10.0 / 1048576.0 + 0.5).to_u64()
+    "${gb / 1000},$ceros$resto GB (${mb / 10},${mb % 10} MB)"
+}
+
+// Sustituye caracteres de control (saltos de línea, etc.) por "?".
+// Así un nombre de archivo raro no puede mover el cursor de la terminal.
+fn limpiar(s: str) -> str {
+    let r = ""
+    for c in s.chars() {
+        let u: u32 = c
+        if u < 32 || u == 127 {
+            r.push("?")
+        } else {
+            r.push(std.text.from_scalar(c))
+        }
+    }
+    move r
+}
+
+// Une una carpeta y un nombre con una barra, sin duplicarla.
+fn unir(base: str, nombre: str) -> str {
+    if base == "/" { return "/$nombre" }
+    if nombre.is_empty() { return base.clone() }
+    "$base/$nombre"
+}
+
+// Punto de entrada: Blood llama a esta función al ejecutar el programa.
+// Devuelve 0 si todo fue bien, 1 si no se pudo leer la carpeta, 2 si la opción no es válida.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    try {
+        ejecutar()?
+        0
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("duplicados: no se pudo leer '$path' ($kind)")
+            1
+        },
+        std.Overflow { .. } | std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("duplicados: opción no válida\n")
+            std.sys.Stdio.eprintln(ayuda())
+            2
+        },
+    }
+}
+
+// Aquí ocurre el análisis completo, de principio a fin.
+fn ejecutar() -> () needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let o = leer_opciones()?
+    if o.ayuda {
+        std.sys.Stdio.write_out(ayuda())?
+        return
+    }
+    // La ruta tiene que existir y ser una carpeta, no un archivo suelto.
+    let raiz = std.sys.Fs.stat(o.ruta)?
+    if raiz.kind != .Dir {
+        fail std.sys.IoError { kind: .NotDir, path: o.ruta.clone() }
+    }
+    let base = if o.ruta.ends_with("/") && o.ruta.len() > 1 { o.ruta[0..o.ruta.len() - 1].clone() } else { o.ruta.clone() }
+
+    // Recorre la carpeta y todas sus subcarpetas.
+    let rep = std.fs_ops.walk_dir_report(base)?
+    let omitidos = rep.skipped.len()
+    let archivos: Vec<Archivo> = []
+    let por_tamano: Map<u64, Vec<u64>> = Map.new()
+    let vistos: Set<str> = Set.new()
+    let revisados: u64 = 0
+    let bytes_total: u64 = 0
+    let vacios: u64 = 0
+    let duros: u64 = 0
+    let simbolicos: u64 = 0
+
+    for e in rep.entries {
+        if e.is_dir { continue }
+        let st = std.sys.Fs.lstat(e.path) catch { std.sys.IoError { .. } => { omitidos += 1; continue } }
+        // Los enlaces simbólicos se cuentan y se ignoran: no se sigue el destino.
+        if st.kind == .Symlink {
+            simbolicos += 1
+            continue
+        }
+        if st.kind != .File { continue }
+        revisados += 1
+        bytes_total += st.len
+        // Un archivo vacío no permite recuperar espacio: se ignora.
+        if st.len == 0 {
+            vacios += 1
+            continue
+        }
+        // Enlace duro: varios nombres para el mismo archivo en disco.
+        // Se cuenta una sola vez; si no, parecería un duplicado que no libera espacio.
+        if st.nlink > 1 {
+            let id = "${st.dev}:${st.inode_hi}:${st.inode}"
+            if !vistos.insert(move id) {
+                duros += 1
+                continue
+            }
+        }
+        let i = archivos.len()
+        archivos.push(Archivo {
+            ruta: e.path.clone(),
+            nombre: std.path.relative(base, e.path),
+            bytes: st.len,
+            dev: st.dev,
+            inode: st.inode,
+            inode_hi: st.inode_hi,
+            modificado: st.modified.ns,
+        })
+        por_tamano.push_entry(st.len, i)
+    }
+
+    // Paso 1: agrupar por tamaño. Los archivos con tamaño único no se leen.
+    let pequenos: Vec<Vec<u64>> = []
+    let grandes: Vec<Vec<u64>> = []
+    let candidatos: u64 = 0
+    for par in move por_tamano.into_entries() {
+        if par.1.len() > 1 {
+            candidatos += par.1.len()
+            if par.0 <= PREFIJO {
+                pequenos.push(move par.1)
+            } else {
+                grandes.push(move par.1)
+            }
+        }
+    }
+
+    // Paso 2: hash de los primeros 4 KB; paso 3: hash completo solo si coincide.
+    let calculados: u64 = 0
+    let intermedios = subdividir(archivos, move grandes, true, o.sha, mut omitidos, mut calculados)
+    calculados = 0
+    // Los archivos de 4 KB o menos ya se leyeron enteros al mirar el tamaño:
+    // no hace falta el paso del prefijo.
+    for g in move pequenos {
+        intermedios.push(move g)
+    }
+    let finales = subdividir(archivos, move intermedios, false, o.sha, mut omitidos, mut calculados)
+
+    // Agrupación determinista: ordenar cada grupo por nombre.
+    let grupos: Vec<Grupo> = []
+    for indice in 0..finales.len() {
+        let nombres: Vec<Orden> = []
+        for idx in finales[indice] {
+            nombres.push(Orden { idx, nombre: archivos[idx].nombre.clone() })
+        }
+        nombres.sort_by { (a: Orden, b: Orden) -> Ordering => std.text.cmp(a.nombre, b.nombre) }
+        let indices: Vec<u64> = []
+        for x in nombres { indices.push(x.idx) }
+
+        if o.verificar {
+            // Confirmar byte a byte; si hay diferencias, separar en subgrupos.
+            let subgrupos: Vec<Vec<u64>> = []
+            for idx in indices {
+                let colocado = false
+                let legible = true
+                for j in 0..subgrupos.len() {
+                    let primero = subgrupos[j][0]
+                    let eq = iguales(archivos[primero], archivos[idx]) catch {
+                        std.sys.IoError { .. } => {
+                            omitidos += 1
+                            legible = false
+                            false
+                        }
+                    }
+                    if !legible { break }
+                    if eq {
+                        subgrupos[j].push(idx)
+                        colocado = true
+                        break
+                    }
+                }
+                if legible && !colocado {
+                    let nuevo: Vec<u64> = [idx]
+                    subgrupos.push(move nuevo)
+                }
+            }
+            for s in move subgrupos {
+                if s.len() > 1 {
+                    let b = archivos[s[0]].bytes
+                    let rec = b * (s.len() - 1)
+                    grupos.push(Grupo { indices: move s, bytes: b, recuperable: rec })
+                }
+            }
+        } else {
+            let b = archivos[indices[0]].bytes
+            let rec = b * (indices.len() - 1)
+            grupos.push(Grupo { indices: move indices, bytes: b, recuperable: rec })
+        }
+    }
+
+    // Primero los grupos que más espacio permitirían recuperar.
+    // Si empatan, se ordenan por el nombre del primer archivo.
+    grupos.sort_by { (a: Grupo, b: Grupo) -> Ordering =>
+        if a.recuperable == b.recuperable {
+            std.text.cmp(archivos[a.indices[0]].nombre, archivos[b.indices[0]].nombre)
+        } else {
+            b.recuperable.cmp(a.recuperable)
+        }
+    }
+
+    let recuperable: u64 = 0
+    let copias: u64 = 0
+    for g in grupos {
+        recuperable += g.recuperable
+        copias += g.indices.len() - 1
+    }
+
+    let salida = ""
+    // Modo --plano: solo rutas, grupos separados por una línea en blanco.
+    // Sirve para comparar con fdupes; no imprime el resumen.
+    if o.plano {
+        for i in 0..grupos.len() {
+            if i > 0 { salida.push("\n") }
+            for idx in grupos[i].indices {
+                salida.push("${unir(base, archivos[idx].nombre)}\n")
+            }
+        }
+        std.sys.Stdio.write_out(salida)?
+        return
+    }
+
+    // Colores de la terminal (códigos ANSI). Si no hay color, estas cadenas quedan vacías.
+    let esc = "\u{1b}"
+    let negrita = if o.color { "$esc[1m" } else { "" }
+    let tenue = if o.color { "$esc[38;2;170;170;180m" } else { "" }
+    let acento = if o.color { "$esc[1;38;2;249;115;22m" } else { "" }
+    let verde = if o.color { "$esc[1;38;2;34;197;94m" } else { "" }
+    let fin = if o.color { "$esc[0m" } else { "" }
+    let algoritmo = if o.sha { "SHA-256" } else { "BLAKE3" }
+
+    salida.push("\n$acento▌$fin $negrita" )
+    salida.push("Archivos duplicados en $base$fin\n")
+    salida.push("$tenue  $revisados archivos revisados (${tamano(bytes_total)}); $candidatos con tamaños repetidos; hash $algoritmo$fin\n\n")
+
+    let mostrar = if o.todo { grupos.len() } else { std.num.min(o.top, grupos.len()) }
+    for i in 0..mostrar {
+        let g = grupos[i]
+        salida.push("  $acento" )
+        salida.push("Grupo ${i + 1}$fin  $negrita" )
+        salida.push("${g.indices.len()} copias de ${tamano(g.bytes)}$fin  $verde")
+        salida.push("→ recuperable ${tamano(g.recuperable)}$fin\n")
+        let cuantos = if o.todo { g.indices.len() } else { std.num.min(MAX_RUTAS, g.indices.len()) }
+        for j in 0..cuantos {
+            let limpio = limpiar(archivos[g.indices[j]].nombre)
+            let nombre = if o.todo { move limpio } else { recortar(limpio, ANCHO_NOMBRE, true) }
+            salida.push("    $nombre\n")
+        }
+        if cuantos < g.indices.len() {
+            salida.push("$tenue    … y ${g.indices.len() - cuantos} archivos más en este grupo$fin\n")
+        }
+        salida.push("\n")
+    }
+    if mostrar < grupos.len() {
+        let resto: u64 = 0
+        for i in mostrar..grupos.len() { resto += grupos[i].recuperable }
+        let sm = if grupos.len() - mostrar == 1 { "grupo" } else { "grupos" }
+        salida.push("$tenue  … y ${grupos.len() - mostrar} $sm más: ${tamano(resto)} recuperables (usa --todo para verlos)$fin\n\n")
+    }
+
+    let sg = if grupos.len() == 1 { "grupo" } else { "grupos" }
+    let sc = if copias == 1 { "copia sobrante" } else { "copias sobrantes" }
+    salida.push("  ${grupos.len()} $sg de duplicados, $copias $sc (conservando una de cada grupo)\n")
+    salida.push("  $verde")
+    salida.push("Podrías recuperar: ${ancho_gb(recuperable)}$fin\n")
+
+    let partes: Vec<str> = []
+    if duros > 0 {
+        let s = if duros == 1 { "enlace duro adicional" } else { "enlaces duros adicionales" }
+        partes.push("$duros $s (sin espacio extra)")
+    }
+    if vacios > 0 {
+        let s = if vacios == 1 { "archivo vacío" } else { "archivos vacíos" }
+        partes.push("$vacios $s")
+    }
+    if simbolicos > 0 {
+        let s = if simbolicos == 1 { "enlace simbólico" } else { "enlaces simbólicos" }
+        partes.push("$simbolicos $s")
+    }
+    let notas = ""
+    if partes.len() > 0 {
+        notas.push("$tenue  Ignorados: ${std.text.join(partes, ", ")}$fin\n")
+    }
+    if omitidos > 0 {
+        notas.push("$tenue  Aviso: ${omitidos} elemento(s) no se pudieron leer o cambiaron durante el análisis; no se cuentan$fin\n")
+    }
+    salida.push(notas)
+    salida.push("$tenue  Este programa solo informa: no ha borrado ni modificado nada.$fin\n\n")
+    std.sys.Stdio.write_out(salida)?
+}
+
+// Pareja temporal para ordenar un grupo por nombre de archivo.
+struct Orden {
+    idx: u64,
+    nombre: str,
+}

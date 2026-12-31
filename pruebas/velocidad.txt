@@ -1,0 +1,90 @@
+=== /tmp/duplicados-prueba (10 ejecuciones, 2 de calentamiento) ===
+Benchmark 1: duplicados BLAKE3
+  Time (mean ± σ):      42.3 ms ±   5.4 ms    [User: 29.9 ms, System: 12.3 ms]
+  Range (min … max):    36.9 ms …  53.9 ms    10 runs
+ 
+Benchmark 2: duplicados SHA-256
+  Time (mean ± σ):      48.7 ms ±   2.7 ms    [User: 32.1 ms, System: 16.4 ms]
+  Range (min … max):    45.3 ms …  52.2 ms    10 runs
+ 
+Benchmark 3: duplicados BLAKE3 + verificar
+  Time (mean ± σ):      55.6 ms ±   6.1 ms    [User: 28.8 ms, System: 26.6 ms]
+  Range (min … max):    48.3 ms …  68.5 ms    10 runs
+ 
+Benchmark 4: fdupes
+  Time (mean ± σ):     116.1 ms ±   3.2 ms    [User: 88.0 ms, System: 27.9 ms]
+  Range (min … max):   109.9 ms … 120.4 ms    10 runs
+ 
+Summary
+  duplicados BLAKE3 ran
+    1.15 ± 0.16 times faster than duplicados SHA-256
+    1.31 ± 0.22 times faster than duplicados BLAKE3 + verificar
+    2.74 ± 0.36 times faster than fdupes
+=== /opt (10 ejecuciones, 2 de calentamiento) ===
+Benchmark 1: duplicados BLAKE3
+  Time (mean ± σ):      86.1 ms ±   8.1 ms    [User: 45.1 ms, System: 40.9 ms]
+  Range (min … max):    76.2 ms … 103.8 ms    10 runs
+ 
+Benchmark 2: duplicados SHA-256
+  Time (mean ± σ):      99.9 ms ±   7.8 ms    [User: 61.4 ms, System: 38.3 ms]
+  Range (min … max):    91.9 ms … 119.6 ms    10 runs
+ 
+Benchmark 3: duplicados BLAKE3 + verificar
+  Time (mean ± σ):     133.9 ms ±  20.5 ms    [User: 62.5 ms, System: 71.2 ms]
+  Range (min … max):   112.1 ms … 169.6 ms    10 runs
+ 
+Benchmark 4: fdupes
+  Time (mean ± σ):     232.9 ms ±   6.6 ms    [User: 156.8 ms, System: 76.0 ms]
+  Range (min … max):   222.4 ms … 245.0 ms    10 runs
+ 
+Summary
+  duplicados BLAKE3 ran
+    1.16 ± 0.14 times faster than duplicados SHA-256
+    1.56 ± 0.28 times faster than duplicados BLAKE3 + verificar
+    2.71 ± 0.27 times faster than fdupes
+=== /usr/share/doc (10 ejecuciones, 2 de calentamiento) ===
+Benchmark 1: duplicados BLAKE3
+  Time (mean ± σ):      26.7 ms ±   3.2 ms    [User: 12.1 ms, System: 14.5 ms]
+  Range (min … max):    22.0 ms …  30.3 ms    10 runs
+ 
+Benchmark 2: duplicados SHA-256
+  Time (mean ± σ):      26.9 ms ±   4.3 ms    [User: 14.4 ms, System: 12.3 ms]
+  Range (min … max):    22.9 ms …  36.5 ms    10 runs
+ 
+Benchmark 3: duplicados BLAKE3 + verificar
+  Time (mean ± σ):      33.7 ms ±   4.0 ms    [User: 17.2 ms, System: 16.4 ms]
+  Range (min … max):    26.9 ms …  39.2 ms    10 runs
+ 
+Benchmark 4: fdupes
+  Time (mean ± σ):      47.6 ms ±   3.1 ms    [User: 25.9 ms, System: 21.6 ms]
+  Range (min … max):    43.1 ms …  51.7 ms    10 runs
+ 
+Summary
+  duplicados BLAKE3 ran
+    1.01 ± 0.20 times faster than duplicados SHA-256
+    1.26 ± 0.21 times faster than duplicados BLAKE3 + verificar
+    1.78 ± 0.24 times faster than fdupes
+=== /usr (5 ejecuciones, 2 de calentamiento) ===
+Benchmark 1: duplicados BLAKE3
+  Time (mean ± σ):     867.2 ms ±  54.0 ms    [User: 411.8 ms, System: 455.1 ms]
+  Range (min … max):   819.7 ms … 934.6 ms    5 runs
+ 
+Benchmark 2: duplicados SHA-256
+  Time (mean ± σ):     876.1 ms ±  47.3 ms    [User: 449.8 ms, System: 426.0 ms]
+  Range (min … max):   801.1 ms … 929.2 ms    5 runs
+ 
+Benchmark 3: duplicados BLAKE3 + verificar
+  Time (mean ± σ):     985.4 ms ±  60.5 ms    [User: 415.7 ms, System: 569.4 ms]
+  Range (min … max):   882.4 ms … 1043.4 ms    5 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 4: fdupes
+  Time (mean ± σ):      1.553 s ±  0.064 s    [User: 0.923 s, System: 0.629 s]
+  Range (min … max):    1.488 s …  1.623 s    5 runs
+ 
+Summary
+  duplicados BLAKE3 ran
+    1.01 ± 0.08 times faster than duplicados SHA-256
+    1.14 ± 0.10 times faster than duplicados BLAKE3 + verificar
+    1.79 ± 0.13 times faster than fdupes
